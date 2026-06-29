@@ -21,13 +21,11 @@ from models import (
     AwardsSection,
 )
 from llm_utils import initialize_llm_provider, extract_json_from_response
-from pymupdf_rag import to_markdown
+from pymupdf4llm import to_markdown
 from typing import List, Optional, Dict, Any
 from prompt import (
     DEFAULT_MODEL,
     MODEL_PARAMETERS,
-    MODEL_PROVIDER_MAPPING,
-    GEMINI_API_KEY,
 )
 from prompts.template_manager import TemplateManager
 from transform import transform_parsed_data
@@ -109,10 +107,6 @@ class PDFHandler:
 
             try:
                 response_text = extract_json_from_response(response_text)
-                json_start = response_text.find("{")
-                json_end = response_text.rfind("}")
-                if json_start != -1 and json_end != -1:
-                    response_text = response_text[json_start : json_end + 1]
                 parsed_data = json.loads(response_text)
                 logger.debug(f"✅ Successfully extracted {section_name} section")
 

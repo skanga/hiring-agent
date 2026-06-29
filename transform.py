@@ -1,6 +1,23 @@
 from typing import Dict, List, Optional
-import pdb
 from models import JSONResume
+
+
+def calculate_total_score(evaluation) -> tuple[float, int]:
+    if not evaluation or not getattr(evaluation, "scores", None):
+        return 0, 0
+
+    total_score = 0
+    max_score = 0
+    for category_data in evaluation.scores.model_dump().values():
+        total_score += min(category_data["score"], category_data["max"])
+        max_score += category_data["max"]
+
+    if getattr(evaluation, "bonus_points", None):
+        total_score += evaluation.bonus_points.total
+    if getattr(evaluation, "deductions", None):
+        total_score -= evaluation.deductions.total
+
+    return min(total_score, max_score + 20), max_score
 
 
 def transform_parsed_data(parsed_data: Dict) -> Dict:
@@ -657,11 +674,12 @@ def transform_evaluation_response(
 
     # Extract GitHub data
     if github_data:
-        csv_row["github_repos"] = github_data.get("public_repos", 0)
-        csv_row["github_followers"] = github_data.get("followers", 0)
-        csv_row["github_following"] = github_data.get("following", 0)
-        csv_row["github_created_at"] = github_data.get("created_at", "")
-        csv_row["github_bio"] = github_data.get("bio", "")
+        profile = github_data.get("profile", github_data)
+        csv_row["github_repos"] = profile.get("public_repos", 0)
+        csv_row["github_followers"] = profile.get("followers", 0)
+        csv_row["github_following"] = profile.get("following", 0)
+        csv_row["github_created_at"] = profile.get("created_at", "")
+        csv_row["github_bio"] = profile.get("bio", "")
     else:
         csv_row["github_repos"] = 0
         csv_row["github_followers"] = 0
@@ -685,18 +703,7 @@ def transform_evaluation_response(
         csv_row["technical_skills_score"] = scores.technical_skills.score
         csv_row["technical_skills_max"] = scores.technical_skills.max
 
-        total_score = (
-            scores.open_source.score
-            + scores.self_projects.score
-            + scores.production.score
-            + scores.technical_skills.score
-        )
-        total_max = (
-            scores.open_source.max
-            + scores.self_projects.max
-            + scores.production.max
-            + scores.technical_skills.max
-        )
+        total_score, total_max = calculate_total_score(evaluation)
 
         csv_row["total_score"] = total_score
         csv_row["total_max"] = total_max
@@ -747,30 +754,10 @@ def convert_json_resume_to_text(resume_data: JSONResume) -> str:
     if resume_data.basics:
         basics = resume_data.basics
         text_parts.append("=== BASIC INFORMATION ===")
-        text_parts.append(f"Name: {basics.name or 'Not provided'}")
-        text_parts.append(f"Email: {basics.email or 'Not provided'}")
-        text_parts.append(f"Phone: {basics.phone or 'Not provided'}")
         text_parts.append(f"Website: {basics.url or 'Not provided'}")
 
         if basics.summary:
             text_parts.append(f"Summary: {basics.summary}")
-
-        if basics.location:
-            loc = basics.location
-            location_parts = []
-            if loc.address:
-                location_parts.append(loc.address)
-            if loc.city:
-                location_parts.append(loc.city)
-            if loc.region:
-                location_parts.append(loc.region)
-            if loc.postalCode:
-                location_parts.append(loc.postalCode)
-            if loc.countryCode:
-                location_parts.append(loc.countryCode)
-
-            if location_parts:
-                text_parts.append(f"Location: {', '.join(location_parts)}")
 
         if basics.profiles:
             text_parts.append("Profiles:")
@@ -797,10 +784,7 @@ def convert_json_resume_to_text(resume_data: JSONResume) -> str:
         text_parts.append("\n=== EDUCATION ===")
         for i, edu in enumerate(resume_data.education, 1):
             text_parts.append(f"{i}. {edu.studyType} in {edu.area}")
-            text_parts.append(f"   Institution: {edu.institution}")
             text_parts.append(f"   Period: {edu.startDate} - {edu.endDate}")
-            if edu.score:
-                text_parts.append(f"   Score: {edu.score}")
             if edu.url:
                 text_parts.append(f"   Website: {edu.url}")
             if edu.courses:

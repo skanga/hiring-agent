@@ -2,5 +2,12 @@
 Configuration settings for the hiring agent application.
 """
 
+import os
+
 # Global development mode flag
-DEVELOPMENT_MODE = True
+DEVELOPMENT_MODE = os.getenv("DEVELOPMENT_MODE", "").lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
