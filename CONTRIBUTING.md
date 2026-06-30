@@ -36,7 +36,7 @@ Thanks for your interest in improving this project. Contributions are welcome, i
 
 ### Coding Style
 
-* Use [Black](https://black.readthedocs.io/en/stable/) for formatting.
+* Use [Black](https://black.readthedocs.io/en/stable/) for formatting. Install it separately for development; it is not a runtime dependency.
 * Keep functions short and focused. Prefer pure helpers for prompt assembly and transformations.
 
 ### Prompts and Providers

@@ -344,14 +344,19 @@ class GeminiProvider:
             if "top_p" in options:
                 generation_config["top_p"] = options["top_p"]
 
-        # Create a Gemini model
+        system_instruction = "\n\n".join(
+            msg["content"] for msg in messages if msg["role"] == "system"
+        )
         gemini_model = self.client.GenerativeModel(
-            model_name=model, generation_config=generation_config
+            model_name=model,
+            generation_config=generation_config,
+            system_instruction=system_instruction or None,
         )
 
-        # Convert messages to Gemini format
         gemini_messages = []
         for msg in messages:
+            if msg["role"] == "system":
+                continue
             role = "user" if msg["role"] == "user" else "model"
             gemini_messages.append({"role": role, "parts": [msg["content"]]})
 

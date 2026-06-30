@@ -3,6 +3,9 @@ Utility functions for LLM providers.
 """
 
 import logging
+import json
+import os
+import re
 from typing import Any, Dict, Optional
 from models import ModelProvider, OllamaProvider, GeminiProvider
 from prompt import MODEL_PROVIDER_MAPPING, GEMINI_API_KEY
@@ -21,19 +24,26 @@ def extract_json_from_response(response_text: str) -> str:
         Text with markdown code block syntax removed
     """
 
-    response_text = response_text.strip()
-    if "<think>" in response_text:
-        think_start = response_text.find("<think>")
-        think_end = response_text.find("</think>")
-        if think_start != -1 and think_end != -1:
-            response_text = response_text[:think_start] + response_text[think_end + 8 :]
+    response_text = re.sub(
+        r"<think>.*?</think>", "", response_text.strip(), flags=re.IGNORECASE | re.DOTALL
+    ).strip()
 
-    # Remove leading ```json if present
-    if response_text.startswith("```json"):
-        response_text = response_text[7:]
-    # Remove trailing ``` if present
-    if response_text.endswith("```"):
-        response_text = response_text[:-3]
+    fence = re.search(
+        r"```(?:json)?\s*(.*?)```", response_text, re.IGNORECASE | re.DOTALL
+    )
+    if fence:
+        response_text = fence.group(1).strip()
+
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(response_text):
+        if char not in "{[":
+            continue
+        try:
+            _, end = decoder.raw_decode(response_text[index:])
+            return response_text[index : index + end]
+        except json.JSONDecodeError:
+            continue
+
     return response_text
 
 
@@ -47,16 +57,18 @@ def initialize_llm_provider(model_name: str) -> Any:
     Returns:
         An initialized LLM provider (either OllamaProvider or GeminiProvider)
     """
-    # Default to Ollama provider
-    provider = OllamaProvider()
-    # If using Gemini and API key is available, use Gemini provider
-    model_provider = MODEL_PROVIDER_MAPPING.get(model_name, ModelProvider.OLLAMA)
+    provider_name = os.getenv("LLM_PROVIDER", "").lower()
+    if provider_name in {provider.value for provider in ModelProvider}:
+        model_provider = ModelProvider(provider_name)
+    else:
+        model_provider = MODEL_PROVIDER_MAPPING.get(model_name, ModelProvider.OLLAMA)
+
     if model_provider == ModelProvider.GEMINI:
         if not GEMINI_API_KEY:
             logger.warning("⚠️ Gemini API key not found. Falling back to Ollama.")
         else:
             logger.info(f"🔄 Using Google Gemini API provider with model {model_name}")
-            provider = GeminiProvider(api_key=GEMINI_API_KEY)
+            return GeminiProvider(api_key=GEMINI_API_KEY)
     else:
         logger.info(f"🔄 Using Ollama provider with model {model_name}")
-    return provider
+    return OllamaProvider()

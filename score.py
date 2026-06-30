@@ -11,6 +11,7 @@ from evaluator import ResumeEvaluator
 from pathlib import Path
 from prompt import DEFAULT_MODEL, MODEL_PARAMETERS
 from transform import (
+    calculate_total_score,
     transform_evaluation_response,
     convert_json_resume_to_text,
     convert_github_data_to_text,
@@ -38,29 +39,16 @@ def print_evaluation_results(
         print("❌ No evaluation data available")
         return
 
-    # Calculate overall score
-    total_score = 0
-    max_score = 0
+    total_score, max_score = calculate_total_score(evaluation)
 
     if hasattr(evaluation, "scores") and evaluation.scores:
         for category_name, category_data in evaluation.scores.model_dump().items():
             category_score = min(category_data["score"], category_data["max"])
-            total_score += category_score
-            max_score += category_data["max"]
-
             # Log warning if score was capped
             if category_score < category_data["score"]:
                 print(
                     f"⚠️  Warning: {category_name} score capped from {category_data['score']} to {category_score} (max: {category_data['max']})"
                 )
-
-    # Add bonus points
-    if hasattr(evaluation, "bonus_points") and evaluation.bonus_points:
-        total_score += evaluation.bonus_points.total
-
-    # Subtract deductions
-    if hasattr(evaluation, "deductions") and evaluation.deductions:
-        total_score -= evaluation.deductions.total
 
     # Ensure total score doesn't exceed maximum possible score
     max_possible_score = max_score + 20  # 120 (100 categories + 20 bonus)

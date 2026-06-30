@@ -1,6 +1,8 @@
 import os
 import re
 import json
+import sys
+import logging
 import requests
 import datetime
 import time
@@ -8,11 +10,12 @@ from pathlib import Path
 
 from typing import Dict, List, Optional, Any
 from models import GitHubProfile
-from pdf import logger
 from prompts.template_manager import TemplateManager
 from prompt import DEFAULT_MODEL, MODEL_PARAMETERS
 from llm_utils import initialize_llm_provider, extract_json_from_response
 from config import DEVELOPMENT_MODE
+
+logger = logging.getLogger(__name__)
 
 
 def _create_cache_filename(api_url: str, params: dict = None) -> str:
@@ -113,6 +116,27 @@ def _fetch_github_api(api_url, params=None):
     return status_code, data
 
 
+def _fetch_github_api_pages(api_url: str, params: dict = None, max_items: int = None):
+    per_page = min((params or {}).get("per_page", 100), 100)
+    page = 1
+    items = []
+
+    while True:
+        page_params = dict(params or {})
+        page_params["per_page"] = per_page
+        page_params["page"] = page
+        status_code, data = _fetch_github_api(api_url, params=page_params)
+        if status_code != 200 or not isinstance(data, list) or not data:
+            return status_code, items
+
+        items.extend(data)
+        if max_items and len(items) >= max_items:
+            return status_code, items[:max_items]
+        if len(data) < per_page:
+            return status_code, items
+        page += 1
+
+
 def extract_github_username(github_url: str) -> Optional[str]:
     if not github_url:
         return None
@@ -203,7 +227,7 @@ def fetch_repo_contributors(owner: str, repo_name: str) -> list[dict]:
     try:
         api_url = f"https://api.github.com/repos/{owner}/{repo_name}/contributors"
 
-        status_code, contributors_data = _fetch_github_api(api_url)
+        status_code, contributors_data = _fetch_github_api_pages(api_url)
 
         if status_code == 200:
             return contributors_data
@@ -226,7 +250,9 @@ def fetch_all_github_repos(github_url: str, max_repos: int = 100) -> List[Dict]:
 
         params = {"sort": "updated", "per_page": min(max_repos, 100), "type": "all"}
 
-        status_code, repos_data = _fetch_github_api(api_url, params=params)
+        status_code, repos_data = _fetch_github_api_pages(
+            api_url, params=params, max_items=max_repos
+        )
 
         if status_code == 200:
             projects = []
@@ -243,9 +269,7 @@ def fetch_all_github_repos(github_url: str, max_repos: int = 100) -> List[Dict]:
                     username, contributors_data
                 )
 
-                project_type = (
-                    "open_source" if contributor_count > 1 else "self_project"
-                )
+                project_type = "open_source" if repo.get("fork") else "self_project"
 
                 project = {
                     "name": repo.get("name"),
@@ -336,11 +360,17 @@ def generate_projects_json(projects: List[Dict]) -> List[Dict]:
         return []
 
     try:
+        projects = [
+            project for project in projects if project.get("author_commit_count", 0) >= 4
+        ]
+        projects.sort(
+            key=lambda project: project.get("author_commit_count", 0), reverse=True
+        )
+        if not projects:
+            return []
+
         projects_data = []
         for project in projects:
-            if project.get("author_commit_count") == 0:
-                continue
-
             project_data = {
                 "name": project.get("name"),
                 "description": project.get("description"),
@@ -380,7 +410,7 @@ def generate_projects_json(projects: List[Dict]) -> List[Dict]:
             "messages": [
                 {
                     "role": "system",
-                    "content": "You are an expert technical recruiter analyzing GitHub repositories to identify the most impressive projects. CRITICAL: You must select exactly 7 UNIQUE projects - no duplicates allowed. Each project must be different from the others.",
+                    "content": "You are an expert technical recruiter analyzing GitHub repositories to identify the most impressive projects. Select up to 7 unique projects - no duplicates allowed. Each project must be different from the others.",
                 },
                 {"role": "user", "content": prompt},
             ],
@@ -403,7 +433,11 @@ def generate_projects_json(projects: List[Dict]) -> List[Dict]:
 
             for project in selected_projects:
                 project_name = project.get("name", "")
-                if project_name and project_name not in seen_names:
+                if (
+                    project_name
+                    and project_name not in seen_names
+                    and project.get("author_commit_count", 0) >= 4
+                ):
                     unique_projects.append(project)
                     seen_names.add(project_name)
 
@@ -426,7 +460,7 @@ def generate_projects_json(projects: List[Dict]) -> List[Dict]:
             print(
                 f"✅ LLM selected {len(unique_projects)} unique top projects: {project_names}"
             )
-            return unique_projects
+            return unique_projects[:7]
 
         except json.JSONDecodeError as e:
             print(f"ERROR: Error parsing LLM response: {e}")
@@ -440,7 +474,9 @@ def generate_projects_json(projects: List[Dict]) -> List[Dict]:
         print("🔄 Falling back to first 7 projects")
 
         projects_data = []
-        for project in projects[:7]:
+        for project in projects:
+            if project.get("author_commit_count", 0) < 4:
+                continue
             project_data = {
                 "name": project.get("name"),
                 "description": project.get("description"),
@@ -449,9 +485,13 @@ def generate_projects_json(projects: List[Dict]) -> List[Dict]:
                 "technologies": project.get("technologies", []),
                 "project_type": project.get("project_type", "self_project"),
                 "contributor_count": project.get("contributor_count", 1),
+                "author_commit_count": project.get("author_commit_count", 0),
+                "total_commit_count": project.get("total_commit_count", 0),
                 "github_details": project.get("github_details", {}),
             }
             projects_data.append(project_data)
+            if len(projects_data) >= 7:
+                break
 
         return projects_data
 
@@ -493,4 +533,7 @@ def main(github_url):
 
 
 if __name__ == "__main__":
-    main("https://github.com/PavitKaur05")
+    if len(sys.argv) < 2:
+        print("Usage: python github.py <github_url>")
+        raise SystemExit(1)
+    main(sys.argv[1])

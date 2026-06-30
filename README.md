@@ -48,11 +48,11 @@ Hiring Agent parses a resume PDF to Markdown, extracts sectioned JSON using a lo
 
 **Flow**
 
-1. `pymupdf_rag.py` converts PDF pages to Markdown-like text.
+1. `pdf.py` uses the installed `pymupdf4llm` package to convert PDF pages to Markdown-like text.
 2. `pdf.py` calls the LLM per section using Jinja templates under `prompts/templates`.
 3. `github.py` fetches profile and repos, classifies projects, and asks the LLM to select the top 7.
 4. `evaluator.py` runs a strict-scored evaluation with fairness constraints.
-5. `score.py` orchestrates everything end to end and writes CSV when development mode is on.
+5. `score.py` orchestrates everything end to end and writes CSV only when development mode is explicitly enabled.
 
 </td>
 <td>
@@ -142,15 +142,16 @@ $ cp .env.example .env
 | `DEFAULT_MODEL`  | for example `gemma3:4b` or `gemini-2.5-pro` | Model name passed to the provider.                                     |
 | `GEMINI_API_KEY` | string                                      | Required when `LLM_PROVIDER=gemini`.                                   |
 | `GITHUB_TOKEN`   | optional                                    | Inherits from your shell environment, improves GitHub API rate limits. |
+| `DEVELOPMENT_MODE` | `true` or `false`                         | Enables cache/CSV export. Defaults to `false` to avoid retaining PII.  |
 
-Provider mapping lives in `prompt.py` and `models.py`. The `config.py` file has a single flag:
+Provider mapping lives in `prompt.py` and `models.py`. `LLM_PROVIDER` overrides model-based provider inference when set.
 
 ```python
 # config.py
-DEVELOPMENT_MODE = True  # enables caching and CSV export
+DEVELOPMENT_MODE = False  # unless DEVELOPMENT_MODE=true is set
 ```
 
-You can leave it on during iteration. See the next section for details.
+Enable it only when you intentionally want local cache and CSV files during iteration.
 
 ---
 
@@ -159,7 +160,7 @@ You can leave it on during iteration. See the next section for details.
 <details>
 <summary><b>1) PDF extraction</b></summary>
 
-- `pymupdf_rag.py` and `pdf.py` read the PDF using PyMuPDF and convert pages to Markdown-like text.
+- `pdf.py` reads the PDF using PyMuPDF and converts pages to Markdown-like text with `pymupdf4llm`.
 - The `to_markdown` routine handles headings, links, tables, and basic formatting.
 
 </details>
@@ -177,7 +178,7 @@ You can leave it on during iteration. See the next section for details.
 <summary><b>3) GitHub enrichment</b></summary>
 
 - `github.py` extracts a username from the resume profiles, fetches profile and repos, and classifies each project.
-- It asks the LLM to select exactly 7 unique projects with a minimum author commit threshold, favoring meaningful contributions.
+- It filters low-commit repositories in Python, then asks the LLM to select up to 7 unique projects favoring meaningful contributions.
 
 </details>
 
@@ -193,7 +194,7 @@ You can leave it on during iteration. See the next section for details.
 <summary><b>5) Output and CSV export</b></summary>
 
 - `score.py` prints a readable summary to stdout.
-- When `DEVELOPMENT_MODE=True` it creates or appends a `resume_evaluations.csv` with key fields, and caches intermediate JSON under `cache/`.
+- When `DEVELOPMENT_MODE=true` it creates or appends a `resume_evaluations.csv` with key fields, and caches intermediate JSON under `cache/`.
 
 </details>
 
@@ -211,9 +212,9 @@ $ python score.py /path/to/resume.pdf
 
 What happens:
 
-1. If development mode is on, the PDF extraction result is cached to `cache/resumecache_<basename>.json`.
-2. If a GitHub profile is found in the resume, repositories are fetched and cached to `cache/githubcache_<basename>.json`.
-3. The evaluator prints a report and, in development mode, appends a CSV row to `resume_evaluations.csv`.
+1. The PDF extraction result is processed in memory unless `DEVELOPMENT_MODE=true`.
+2. If a GitHub profile is found in the resume, repositories are fetched and cached only when `DEVELOPMENT_MODE=true`.
+3. The evaluator prints a report and appends a CSV row only when `DEVELOPMENT_MODE=true`.
 
 ---
 
@@ -243,7 +244,6 @@ What happens:
 │       ├── skills.jinja
 │       ├── system_message.jinja
 │       └── work.jinja
-├── pymupdf_rag.py
 ├── requirements.txt
 ├── score.py
 └── transform.py
